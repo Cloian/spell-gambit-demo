@@ -48,7 +48,11 @@ jobs:
           new=b'window.postMessage("spell-gambit:feedback",window.location.origin)'
           js=gzip.decompress(p.read_bytes())
           if js.count(old)+js.count(new)!=1: raise ValueError("Feedback bridge changed")
-          if old in js: p.write_bytes(gzip.compress(js.replace(old,new),mtime=0))
+          # Unity's WebGL fallback checks the FCOMMENT marker before inflating.
+          payload=gzip.compress(js.replace(old,new),mtime=0)
+          marked=payload[:3]+b'\x10'+payload[4:10]+b'UnityWeb Compressed Content (gzip)\x00'+payload[10:]
+          if gzip.decompress(marked)!=js.replace(old,new): raise ValueError("Invalid gzip")
+          p.write_bytes(marked)
           PY
       - name: Stage Pages artifact
         id: stage
