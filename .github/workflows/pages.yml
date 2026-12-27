@@ -1,0 +1,67 @@
+name: Publish playtest
+on:
+  workflow_dispatch:
+    inputs:
+      manifest:
+        description: "Approved web runtime file checksums and launch configuration"
+        required: true
+        type: string
+permissions: {}
+concurrency:
+  group: pages
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main' && github.actor == github.repository_owner
+    timeout-minutes: 12
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    permissions:
+      contents: read
+      actions: write
+      pages: write
+      id-token: write
+    steps:
+      - name: Prepare and verify static release
+        env:
+          RELEASE_SPEC: ${{ inputs.manifest }}
+        run: |
+          python3 - <<'PY'
+          import base64, gzip, hashlib, json, os, pathlib, subprocess
+          spec=json.loads(os.environ.pop("RELEASE_SPEC"))
+          root=pathlib.Path("_site")
+          (root/"Build").mkdir(parents=True)
+          files={"Web.loader.js","Web.data.unityweb","Web.wasm.unityweb","Web.framework.js.unityweb"}
+          if set(spec["files"])!=files: raise ValueError("Unexpected build")
+          for name, digest in spec["files"].items():
+              p=root/"Build"/name
+              url=spec["base"]+"Build/"+name
+              if not url.startswith("https://"): raise ValueError("Expected HTTPS")
+              subprocess.run(["curl","--proto","=https","--retry","3","--max-time","90","-fsS",url,"-o",str(p)],check=True)
+              if hashlib.sha256(p.read_bytes()).hexdigest()!=digest: raise ValueError("Asset mismatch")
+          for name in ["build.json","index.html"]:
+              (root/name).write_bytes(base64.b64decode(spec[name],validate=True))
+          p=root/"Build/Web.framework.js.unityweb"
+          old=b'window.parent.postMessage("spell-gambit:feedback",window.location.origin)'
+          new=b'window.postMessage("spell-gambit:feedback",window.location.origin)'
+          js=gzip.decompress(p.read_bytes())
+          if js.count(old)+js.count(new)!=1: raise ValueError("Feedback bridge changed")
+          if old in js: p.write_bytes(gzip.compress(js.replace(old,new),mtime=0))
+          PY
+      - name: Stage Pages artifact
+        id: stage
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf
+        with:
+          path: _site
+          retention-days: 1
+      - name: Publish
+        id: deploy
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346
+      - name: Remove staging artifact
+        if: always() && steps.stage.outputs.artifact_id != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STAGING_ID: ${{ steps.stage.outputs.artifact_id }}
+        run: gh api --method DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$STAGING_ID"
