@@ -29,20 +29,18 @@ jobs:
           RELEASE_SPEC: ${{ inputs.manifest }}
         run: |
           python3 - <<'PY'
-          import base64, gzip, hashlib, json, os, pathlib, subprocess
+          import gzip, hashlib, json, os, pathlib, subprocess
           spec=json.loads(os.environ.pop("RELEASE_SPEC"))
           root=pathlib.Path("_site")
           (root/"Build").mkdir(parents=True)
-          files={"Web.loader.js","Web.data.unityweb","Web.wasm.unityweb","Web.framework.js.unityweb"}
+          files={'Build/Web.loader.js','Build/Web.framework.js.unityweb','Build/Web.data.unityweb','Build/Web.wasm.unityweb','app.js','index.html','build.json','play.html','style.css','battle.png','favicon.svg','font-license.txt','galmuri.woff2','hall.png','play.mp4','share.png'}
           if set(spec["files"])!=files: raise ValueError("Unexpected build")
           for name, digest in spec["files"].items():
-              p=root/"Build"/name
-              url=spec["base"]+"Build/"+name
+              p=root/name
+              url=spec["base"]+name
               if not url.startswith("https://"): raise ValueError("Expected HTTPS")
               subprocess.run(["curl","--proto","=https","--retry","3","--max-time","90","-fsS",url,"-o",str(p)],check=True)
               if hashlib.sha256(p.read_bytes()).hexdigest()!=digest: raise ValueError("Asset mismatch")
-          for name in ["build.json","index.html"]:
-              (root/name).write_bytes(base64.b64decode(spec[name],validate=True))
           p=root/"Build/Web.framework.js.unityweb"
           old=b'window.parent.postMessage("spell-gambit:feedback",window.location.origin)'
           new=b'window.postMessage("spell-gambit:feedback",window.location.origin)'
